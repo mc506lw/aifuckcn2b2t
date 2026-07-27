@@ -4,6 +4,7 @@ version: '${version}'
 main: mc506lw.aifuckcn2b2t.Aifuckcn2b2t
 api-version: '26.2'
 load: POSTWORLD
+folia-supported: true
 permissions:
   aifuckcn2b2t.bypass:
     default: op
