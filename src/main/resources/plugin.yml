@@ -1,0 +1,13 @@
+name: aifuckcn2b2t
+version: '${version}'
+
+main: mc506lw.aifuckcn2b2t.Aifuckcn2b2t
+api-version: '26.2'
+load: POSTWORLD
+permissions:
+  aifuckcn2b2t.bypass:
+    default: op
+  aifuckcn2b2t.notify:
+    default: op
+  aifuckcn2b2t.admin.reload:
+    default: op

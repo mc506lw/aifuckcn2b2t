@@ -1,0 +1,49 @@
+review:
+  target:
+    new-players-only: true
+    bypass-permission: aifuckcn2b2t.bypass
+  aggregation:
+    delay-seconds: 5
+    max-pending-messages: 10
+    max-pending-characters: 100
+    overflow:
+      duration-seconds: 300
+  context-window:
+    duration-seconds: 300
+    max-characters: 1000
+  rate-limit:
+    rpm: 60
+    max-concurrent-requests: 4
+  failure:
+    request-error: fail-open
+
+management-command:
+  name: aiac
+  aliases: []
+
+new-player:
+  playtime-threshold-minutes: 1440
+
+ai:
+  endpoint: "https://api.openai.com/v1/chat/completions"
+  api-key: "CHANGE_ME"
+  model: "gpt-4o-mini"
+  timeout-seconds: 15
+  system-prompt: |-
+    你负责审核 Minecraft 聊天内容。根据最近五分钟上下文与本次待发送消息，判断玩家是否存在其他服务器宣传、手机号、QQ号、外部联系方式、诈骗引流或其他违规内容。
+    只返回单行 JSON，严格符合以下格式：{"violation":true,"reason":"简短中文原因"}。若没有违规，返回：{"violation":false,"reason":""}。不得输出 Markdown、代码块、解释或其他字段。
+
+punishments:
+  points-per-violation: 1
+  mute-at-points: 5
+  mute-base-minutes: 10
+
+channels:
+  private-message:
+    commands: [msg, tell, w, whisper, reply, r]
+
+messages:
+  avalon-fake-message: "<gray><{player}> {message}"
+
+audit:
+  directory: logs
