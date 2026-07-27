@@ -5,6 +5,8 @@ import mc506lw.aifuckcn2b2t.model.AiVerdict
 import mc506lw.aifuckcn2b2t.model.QueuedMessage
 import mc506lw.aifuckcn2b2t.model.ReviewBatch
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.minimessage.MiniMessage
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import java.net.URI
@@ -23,7 +25,7 @@ import java.util.function.Consumer
 
 class ReviewService(private val plugin: Aifuckcn2b2t, private val states: PlayerStateService, private val audit: AuditService) {
     private val scheduler = Executors.newScheduledThreadPool(2)
-    private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+    private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).version(HttpClient.Version.HTTP_1_1).build()
     private val pending = ConcurrentHashMap<UUID, MutableList<QueuedMessage>>()
     private val context = ConcurrentHashMap<UUID, ArrayDeque<QueuedMessage>>()
     private val timers = ConcurrentHashMap<UUID, ScheduledFuture<*>>()
@@ -51,6 +53,8 @@ class ReviewService(private val plugin: Aifuckcn2b2t, private val states: Player
             audit.log("flood_message", mapOf("player" to player.name, "message" to plain))
             return
         }
+        // 立即向发言者本人显示假回显，让其误以为消息已发送
+        avalon(player, message, "pending")
         val entry = QueuedMessage(message, plain)
         val batch = pending.computeIfAbsent(player.uniqueId) { mutableListOf() }
         synchronized(batch) {
@@ -60,7 +64,7 @@ class ReviewService(private val plugin: Aifuckcn2b2t, private val states: Player
             if (batch.size >= countLimit || batch.sumOf { it.plain.length } >= characterLimit) {
                 cancelPlayer(player.uniqueId)
                 states.beginFlood(player)
-                batch.forEach { avalon(player, it.component, "flood_threshold") }
+                // 已经在上面发了假回显，这里不再重复发
                 pending.remove(player.uniqueId)
                 return
             }
@@ -124,11 +128,13 @@ class ReviewService(private val plugin: Aifuckcn2b2t, private val states: Player
         val player = Bukkit.getPlayer(batch.playerId) ?: return
         if (states.isFloodIsolated(batch.playerId)) return
         if (verdict.violation) {
-            batch.messages.forEach { avalon(player, it.component, "ai_violation") }
             states.violation(player, verdict.reason)
             audit.log("ai_violation_messages", mapOf("player" to player.name, "reason" to verdict.reason, "messages" to batch.messages.joinToString(" | ") { it.plain }))
         } else {
-            batch.messages.forEach { Bukkit.broadcast(it.component) }
+            // 发言者本人已看到假回显，只需给其他玩家广播
+            batch.messages.forEach { msg ->
+                Bukkit.getOnlinePlayers().filter { it != player }.forEach { it.sendMessage(msg.component) }
+            }
             audit.log("ai_allowed", mapOf("player" to player.name, "messages" to batch.messages.size))
         }
     }
@@ -136,26 +142,33 @@ class ReviewService(private val plugin: Aifuckcn2b2t, private val states: Player
     private fun completeFailure(batch: ReviewBatch) {
         val player = Bukkit.getPlayer(batch.playerId) ?: return
         if (plugin.config.getString("review.failure.request-error") == "fail-closed") {
-            batch.messages.forEach { avalon(player, it.component, "ai_failure") }
+            // 发言者已看到假回显，无需额外操作
         } else {
-            batch.messages.forEach { Bukkit.broadcast(it.component) }
+            batch.messages.forEach { msg ->
+                Bukkit.getOnlinePlayers().filter { it != player }.forEach { it.sendMessage(msg.component) }
+            }
         }
     }
 
     private fun askAi(batch: ReviewBatch): AiVerdict {
         val prompt = plugin.config.getString("ai.system-prompt")!!
-        val body = """{"model":"${json(plugin.config.getString("ai.model")!!)}","temperature":0,"messages":[{"role":"system","content":"${json(prompt)}"},{"role":"user","content":"${json(render(batch))}"}]}"""
+        val body = """{"model":"${json(plugin.config.getString("ai.model")!!)}","temperature":0,"stream":false,"messages":[{"role":"system","content":"${json(prompt)}"},{"role":"user","content":"${json(render(batch))}"}]}"""
+        val debug = plugin.config.getBoolean("plugin.debug")
+        if (debug) plugin.logger.info("[AI REQ] body=${body.take(500)}")
         val request = HttpRequest.newBuilder(URI.create(plugin.config.getString("ai.endpoint")!!))
             .header("Content-Type", "application/json")
             .header("Authorization", "Bearer ${plugin.config.getString("ai.api-key")}")
             .timeout(Duration.ofSeconds(plugin.config.getLong("ai.timeout-seconds")))
             .POST(HttpRequest.BodyPublishers.ofString(body)).build()
         val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-        if (response.statusCode() !in 200..299) error("HTTP ${response.statusCode()}")
-        val content = Regex("\\\"content\\\"\\s*:\\s*\\\"((?:\\\\.|[^\"])*)\\\"").find(response.body())?.groupValues?.get(1)?.let(::unescape)
-            ?: error("Missing AI content")
-        val violation = Regex("\\\"violation\\\"\\s*:\\s*(true|false)").find(content)?.groupValues?.get(1)?.toBooleanStrictOrNull() ?: error("Invalid violation JSON")
-        val reason = Regex("\\\"reason\\\"\\s*:\\s*\\\"((?:\\\\.|[^\"])*)\\\"").find(content)?.groupValues?.get(1)?.let(::unescape).orEmpty()
+        if (debug) plugin.logger.info("[AI RES] status=${response.statusCode()} body=${response.body().take(500)}")
+        if (response.statusCode() !in 200..299) error("HTTP ${response.statusCode()}: ${response.body().take(200)}")
+        val contentStr = extractContent(response.body())
+        if (debug) plugin.logger.info("[AI CONTENT] $contentStr")
+        val violation = contentStr.contains("\"violation\":true") || contentStr.contains("\"violation\": true")
+        val reasonMatch = Regex("\"reason\"\\s*:\\s*\"([^\"]*)\"").find(contentStr)
+        val reason = reasonMatch?.groupValues?.get(1)?.let(::unescape).orEmpty()
+        if (debug && !violation && !contentStr.contains("false")) plugin.logger.warning("[AI PARSE FAIL] contentStr=$contentStr")
         return AiVerdict(violation, reason)
     }
 
@@ -166,9 +179,59 @@ class ReviewService(private val plugin: Aifuckcn2b2t, private val states: Player
         batch.messages.forEach { append("[").append(it.receivedAt).append("] ").append(it.plain).append('\n') }
     }
 
+    /** 将传统颜色代码 &0-&f, &#RRGGBB, § 转换为 MiniMessage 标签 */
+    private fun convertToMiniMessage(input: String): String {
+        val replaced = input.replace('§', '&')
+        return LEGACY_COLOR_REGEX.replace(replaced) { match ->
+            val code = match.groupValues[1]
+            when {
+                code.startsWith("#") -> "<color:$code>"
+                else -> when (code) {
+                    "0" -> "<black>"
+                    "1" -> "<dark_blue>"
+                    "2" -> "<dark_green>"
+                    "3" -> "<dark_aqua>"
+                    "4" -> "<dark_red>"
+                    "5" -> "<dark_purple>"
+                    "6" -> "<gold>"
+                    "7" -> "<gray>"
+                    "8" -> "<dark_gray>"
+                    "9" -> "<blue>"
+                    "a" -> "<green>"
+                    "b" -> "<aqua>"
+                    "c" -> "<red>"
+                    "d" -> "<light_purple>"
+                    "e" -> "<yellow>"
+                    "f" -> "<white>"
+                    "k" -> "<obfuscated>"
+                    "l" -> "<bold>"
+                    "m" -> "<strikethrough>"
+                    "n" -> "<underlined>"
+                    "o" -> "<italic>"
+                    "r" -> "<reset>"
+                    else -> ""
+                }
+            }
+        }
+    }
+
     private fun avalon(player: Player, component: Component, source: String) {
-        player.sendMessage(plugin.config.getString("messages.avalon-fake-message")!!.replace("{player}", player.name).replace("{message}", component.toString()))
+        val template = plugin.config.getString("messages.avalon-fake-message")!!
+        val plain = PlainTextComponentSerializer.plainText().serialize(component)
+        val formatted = template.replace("{player}", player.name).replace("{message}", plain)
+        val miniStr = convertToMiniMessage(formatted)
+        try {
+            player.sendMessage(MiniMessage.miniMessage().deserialize(miniStr))
+        } catch (e: Exception) {
+            val fallback = formatted.replace(Regex("[&§][0-9a-fk-or#]"), "")
+            player.sendMessage(Component.text(PlainTextComponentSerializer.plainText().serialize(Component.text(fallback))))
+            plugin.logger.warning("[AIFuckCn2b2t] MiniMessage 解析失败: ${e.message}，已降级为纯文本")
+        }
         audit.log("avalon", mapOf("player" to player.name, "source" to source))
+    }
+
+    private companion object {
+        private val LEGACY_COLOR_REGEX = Regex("&([0-9a-fk-or]|#[0-9a-fA-F]{6})")
     }
 
     private fun cancelPlayer(id: UUID) {
@@ -186,4 +249,28 @@ class ReviewService(private val plugin: Aifuckcn2b2t, private val states: Player
 
     private fun json(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
     private fun unescape(value: String): String = value.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
+
+    /** 从 AI 响应 JSON 中提取 choices[0].message.content 的纯文本值 */
+    private fun extractContent(responseBody: String): String {
+        val marker = "\"content\":\""
+        val ci = responseBody.indexOf(marker)
+        if (ci < 0) error("Missing content key in: ${responseBody.take(200)}")
+        val start = ci + marker.length
+        val sb = StringBuilder()
+        var i = start
+        while (i < responseBody.length) {
+            val c = responseBody[i]
+            if (c == '\\') {
+                sb.append(c)
+                i++
+                if (i < responseBody.length) { sb.append(responseBody[i]); i++ }
+            } else if (c == '"') {
+                break
+            } else {
+                sb.append(c)
+                i++
+            }
+        }
+        return unescape(sb.toString())
+    }
 }

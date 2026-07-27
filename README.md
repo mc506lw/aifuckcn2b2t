@@ -24,7 +24,7 @@
 
 ## 快速开始
 
-1. 将编译好的 `AIFuckCn2b2t-1.0-all.jar` 放入 `plugins/` 目录
+1. 将编译好的 `AIFuckCn2b2t-version-all.jar` 放入 `plugins/` 目录
 2. 启动服务器，生成 `plugins/AIFuckCn2b2t/config.yml`
 3. 修改配置文件中的 AI 接入信息：
 
@@ -50,5 +50,5 @@ ai:
 ```bash
 # 使用项目提供的 Gradle Wrapper
 ./gradlew build
-# 产物在 build/libs/AIFuckCn2b2t-1.0-all.jar
+# 产物在 build/libs/AIFuckCn2b2t-version-all.jar
 ```

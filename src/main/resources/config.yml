@@ -21,6 +21,9 @@ management-command:
   name: aiac
   aliases: []
 
+plugin:
+  debug: false
+
 new-player:
   playtime-threshold-minutes: 1440
 
@@ -43,7 +46,7 @@ channels:
     commands: [msg, tell, w, whisper, reply, r]
 
 messages:
-  avalon-fake-message: "<gray><{player}> {message}"
+  avalon-fake-message: "&f[{player}&f] &7{message}"
 
 audit:
   directory: logs
