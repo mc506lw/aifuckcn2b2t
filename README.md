@@ -1,4 +1,4 @@
-# AIFuckCn2b2t — AI 驱动的聊天内容审核
+# Lapis-AIFuckCN2B2T — AI 驱动的聊天内容审核
 
 用于 Paper 或 Folia 服务端的新玩家聊天自动审核。新玩家发送的聊天消息不会立即广播，而是经过聚合延迟后提交给 AI 判断是否存在其他服务器宣传、联系方式等违规内容，再决定放行或静默拦截。
 
@@ -24,8 +24,8 @@
 
 ## 快速开始
 
-1. 将编译好的 `AIFuckCn2b2t-version-all.jar` 放入 `plugins/` 目录
-2. 启动服务器，生成 `plugins/AIFuckCn2b2t/config.yml`
+1. 将编译好的 `Lapis-AIFuckCN2B2T-version-all.jar` 放入 `plugins/` 目录
+2. 启动服务器，生成 `plugins/Lapis-AIFuckCN2B2T/config.yml`
 3. 修改配置文件中的 AI 接入信息：
 
 ```yaml
@@ -50,5 +50,5 @@ ai:
 ```bash
 # 使用项目提供的 Gradle Wrapper
 ./gradlew build
-# 产物在 build/libs/AIFuckCn2b2t-version-all.jar
+# 产物在 build/libs/Lapis-AIFuckCN2B2T-version-all.jar
 ```

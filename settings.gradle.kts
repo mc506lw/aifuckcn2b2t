@@ -1,1 +1,1 @@
-rootProject.name = "aifuckcn2b2t"
+rootProject.name = "Lapis-AIFuckCN2B2T"
